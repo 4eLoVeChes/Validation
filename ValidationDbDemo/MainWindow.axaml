@@ -4,8 +4,8 @@
         xmlns:vm="clr-namespace:ValidationDbDemo.ViewModels"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         x:CompileBindings="False"
-        mc:Ignorable="d" d:DesignWidth="850" d:DesignHeight="560"
-        Width="850" Height ="560"
+        mc:Ignorable="d" d:DesignWidth="850" d:DesignHeight="620"
+        Width="850" Height ="620"
         x:Class="ValidationDbDemo.MainWindow"
         Title="ValidationDbDemo">
         <Window.DataContext>
@@ -29,6 +29,12 @@
                 <Button Content="Загрузить товары"
                 Command="{Binding LoadProductsCommand}"
                 Margin="0,0,10,0"/>
+                 <Button Content="Обновить товары"
+                Command="{Binding UpdateProductsCommand}"
+                Margin="0,0,10,0"/>
+                 <Button Content="Удалить товары"
+                Command="{Binding DeleteProductsCommand}"
+                Margin="0,0,10,0"/>
                  <Button Content="Добавить товар"
                 Command="{Binding AddProductCommand}"
                 Margin="0,0,10,0"/>
@@ -39,6 +45,7 @@
                 FontWeight="SemiBold"/>
 
             <DataGrid ItemsSource="{Binding Products}"
+                      SelectedItem="{Binding SelectedProduct}"
                       AutoGenerateColumns="True"
                       IsReadOnly="True"
                       Height="310"/>

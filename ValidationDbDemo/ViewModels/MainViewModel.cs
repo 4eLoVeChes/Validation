@@ -13,12 +13,13 @@ using System.Xml.Linq;
 using ValidationDbDemo.Commands;
 using ValidationDbDemo.Models;
 using System.Collections;
+using ValidationDbDemo.Data;
+using Microsoft.EntityFrameworkCore;
 
 namespace ValidationDbDemo.ViewModels
 {
     public class ViewModel : INotifyPropertyChanged, INotifyDataErrorInfo
-    {
-        private const string ConnectionString = "Data Source=app.db";
+    {       
         private readonly Dictionary<string, List<string>> _errors = new();
         
         public event PropertyChangedEventHandler? PropertyChanged;
@@ -26,14 +27,20 @@ namespace ValidationDbDemo.ViewModels
         public ObservableCollection<Product> Products { get; } = new();
 
         public ICommand LoadProductsCommand { get; }
+
+        public ICommand UpdateProductsCommand { get; }
+        public ICommand DeleteProductsCommand { get; }
         public ICommand AddProductsCommand { get; }
         public ICommand ClearInputCommand { get; }
         public ViewModel() 
         {
-           LoadProductsCommand = new RelayCommand(_ => LoadProducts());
-           AddProductsCommand = new RelayCommand(_ => AddProducts());
-           ClearInputCommand = new RelayCommand(_ => ClearInput());
-           LoadProducts();
+           LoadProductsCommand = new AsyncRelayCommand(LoadProductsAsync);
+            UpdateProductsCommand = new AsyncRelayCommand(UpdateProductAsync);
+            DeleteProductsCommand = new AsyncRelayCommand(DeleteProductAsync);
+            AddProductsCommand = new AsyncRelayCommand(AddProductsAsync);
+           ClearInputCommand = new AsyncRelayCommand(ClearInputAsync);
+
+            _ = InitializeAsync();
         }
 
         private string _name = "";
@@ -79,6 +86,33 @@ namespace ValidationDbDemo.ViewModels
                 ValidatePrice();
             }
         }
+        private Product? _selectedProduct;
+        public Product? SelectedProduct
+        {
+            get => _selectedProduct;
+            set
+            {
+                _selectedProduct = value;
+                OnPropertyChanged();
+                if (value != null) 
+                {
+                   Name = value.Name;
+                   Category = value.Category;
+                   PriceText = value.Price.ToString();
+                }
+            }
+        }
+        private bool _isLoading;
+        public bool IsLoading
+        {
+            get => _isLoading;
+            set
+            {
+                _isLoading = value;
+                OnPropertyChanged();
+                ValidatePrice();
+            }
+        }
         public bool HasErrors => _errors.Count > 0;
         public IEnumerable GetErrors(string? propertyName) 
         {
@@ -92,34 +126,50 @@ namespace ValidationDbDemo.ViewModels
             }
             return Array.Empty<string>();
         }
-
-        private void LoadProducts() 
+        private async Task InitializeAsync() 
         {
-           Products.Clear();
-
-           using var connection = new SqliteConnection(ConnectionString);
-           connection.Open();
-
-            var command = connection.CreateCommand();
-            command.CommandText =
-                """
-                SELECT Id, Name, Category, Price
-                FROM Produts
-                ORDER BY Id;
-                """;
-            using var reader = command.ExecuteReader();
-            while (reader.Read()) 
+            await CreateDataBaseAsync();
+            await LoadProductsAsync();
+        }
+        private async Task CreateDataBaseAsync() 
+        {
+            using var db = new AppDbContext();
+            await db.Database.EnsureCreatedAsync();
+            bool hasProduct = await db.Products.AnyAsync();
+            if (!hasProduct) 
             {
-                Products.Add(new Product
-                {
-                   Id = reader.GetInt32(0),
-                   Name = reader.GetString(1),
-                   Category = reader.GetString(2),
-                   Price = reader.GetDouble(3),
-                });
+                db.Products.AddRange(
+                   new Product { Name = "Ноутбук", Category = "Компьютеры и ноутбуки", Price = 85000},
+                   new Product { Name = "Мышь", Category = "Перефирия", Price = 3000 },
+                   new Product { Name = "Клавиатура", Category = "Перефирия", Price = 5000 }
+                );
+                await db.SaveChangesAsync();
             }
         }
-        private void AddProducts()
+
+        private async Task LoadProductsAsync() 
+        {
+            IsLoading = true;
+            Info = "Загрузка...";
+
+           Products.Clear();
+
+            await Task.Delay(500);
+
+            using var db = new AppDbContext();
+            var products = await db.Products
+                .AsNoTracking()
+                .OrderBy(p => p.Id)
+                .ToListAsync();
+            foreach (var product in products) 
+            {
+               Products.Add( product );
+            }
+
+            Info = $"Загруженно товаров {Products.Count}";
+            IsLoading = false;
+        }
+        private async Task AddProductsAsync()
         {
             ValidateAll();
             if (HasErrors) 
@@ -129,37 +179,106 @@ namespace ValidationDbDemo.ViewModels
             }
             
             double price = double.Parse(PriceText);
+            IsLoading = true ;
+            Info = "Добавление...";
 
-            using var connection = new SqliteConnection(ConnectionString);
-            connection.Open();
+            using var db = new AppDbContext();
+            var products = new Product
+            {
+                Name = Name,
+                Category = Category,
+                Price = price
+            };
+            db.Products.Add( products );
+            await db.SaveChangesAsync();
 
-            var command = connection.CreateCommand();
-            command.CommandText =
-                """
-                INSERT INTO Produt(Name, Id),
-                Values ($name, $category, $price);
-                """;
-
-            command.Parameters.AddWithValue("$name", Name);
-            command.Parameters.AddWithValue("$category", Category);
-            command.Parameters.AddWithValue("$price", price);
-            
-            command.ExecuteReader();
-            Info = "Товар Добавлен";
-
-            ClearInput();
-            LoadProducts();           
+            await ClearInputAsync();
+            await LoadProductsAsync();
+            Info = "Товар добавлен";
+            IsLoading = false;
         }
-        private void ClearInput() 
+        private async Task UpdateProductAsync()
+        {
+           
+            if (SelectedProduct == null)
+            {
+                Info = "Выберите товар для изменения";
+                return;
+            }
+            ValidateAll();
+            if (HasErrors)
+            {
+                Info = "Исправьте ошибки перед добавлением";
+                return;
+            }
+
+                double price = double.Parse(PriceText);
+                IsLoading = true;
+                Info = "Обновление...";
+
+                using var db = new AppDbContext();
+                var products = await db.Products.FirstOrDefaultAsync(p => p.Id == SelectedProduct.Id);
+                if (products == null)
+                {
+                    Info = "Товар не найден";
+                    IsLoading = false;
+                    return;
+                }
+                products.Name = Name;
+                products.Category = Category;
+                products.Price = price;
+                await db.SaveChangesAsync();
+
+                await ClearInputAsync();
+                await LoadProductsAsync();
+                Info = "Товар добавлен";
+                IsLoading = false;
+            
+        }
+        private async Task DeleteProductAsync()
+        {
+
+            if (SelectedProduct == null)
+            {
+                Info = "Выберите товар для удаления";
+                return;
+            }
+            ValidateAll();
+           
+
+            double price = double.Parse(PriceText);
+            IsLoading = true;
+            Info = "Стирание с лица земли...";
+
+            using var db = new AppDbContext();
+            var products = await db.Products.FirstOrDefaultAsync(p => p.Id == SelectedProduct.Id);
+            if (products == null)
+            {
+                Info = "Товар не найден";
+                IsLoading = false;
+                return;
+            }
+            db.Products.Remove(products);
+            await db.SaveChangesAsync();
+
+            await ClearInputAsync();
+            await LoadProductsAsync();
+            Info = "товар удален добавлен";
+            IsLoading = false;
+
+        }
+        private  Task ClearInputAsync() 
         {
             Name = "";
             Category = "";
             PriceText = "";
+            SelectedProduct = null;
 
             ClearErrors(nameof(Name));
             ClearErrors(nameof(Category));
             ClearErrors(nameof(PriceText));
             Info = "Поля очищены";
+            return Task.CompletedTask;
         }
         private void ValidateAll() 
         {
@@ -209,7 +328,7 @@ namespace ValidationDbDemo.ViewModels
                 AddError(nameof(PriceText), "Цена должна быть больше 0");
                 
             }          
-            if (PriceText.Length < 1000000)
+            if (PriceText.Length > 1000000)
             {
                 AddError(nameof(PriceText), "Товар слишком Дорогой");
             }
